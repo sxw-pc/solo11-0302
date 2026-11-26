@@ -1,0 +1,183 @@
+[
+  {
+    "id": "atlas",
+    "op": "rollout.enroll",
+    "args": {
+      "client": "atlas",
+      "cohort": "billing",
+      "features": [
+        "codec-v2"
+      ],
+      "expected_profile": 0
+    }
+  },
+  {
+    "id": "boreal",
+    "op": "rollout.enroll",
+    "args": {
+      "client": "boreal",
+      "cohort": "billing",
+      "features": [
+        "codec-v2"
+      ],
+      "expected_profile": 0
+    }
+  },
+  {
+    "id": "cinder",
+    "op": "rollout.enroll",
+    "args": {
+      "client": "cinder",
+      "cohort": "billing",
+      "features": [],
+      "expected_profile": 0
+    }
+  },
+  {
+    "id": "stable-wave",
+    "op": "rollout.open",
+    "args": {
+      "wave": "stable",
+      "cohort": "billing",
+      "targets": [
+        "stable"
+      ],
+      "capacity": 3
+    }
+  },
+  {
+    "id": "stable-offer-atlas",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "stable",
+      "client": "atlas"
+    }
+  },
+  {
+    "id": "stable-ack-atlas",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "stable",
+      "client": "atlas",
+      "checksum": "37a891f96f91dec4df1f81449e09c7471983f6fca1a55a32feba0fe3917d4a80"
+    }
+  },
+  {
+    "id": "stable-offer-boreal",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "stable",
+      "client": "boreal"
+    }
+  },
+  {
+    "id": "stable-ack-boreal",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "stable",
+      "client": "boreal",
+      "checksum": "37a891f96f91dec4df1f81449e09c7471983f6fca1a55a32feba0fe3917d4a80"
+    }
+  },
+  {
+    "id": "stable-offer-cinder",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "stable",
+      "client": "cinder"
+    }
+  },
+  {
+    "id": "stable-ack-cinder",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "stable",
+      "client": "cinder",
+      "checksum": "37a891f96f91dec4df1f81449e09c7471983f6fca1a55a32feba0fe3917d4a80"
+    }
+  },
+  {
+    "id": "current-wave",
+    "op": "rollout.open",
+    "args": {
+      "wave": "current",
+      "cohort": "billing",
+      "targets": [
+        "current"
+      ],
+      "capacity": 3
+    }
+  },
+  {
+    "id": "current-offer-atlas",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "current",
+      "client": "atlas"
+    }
+  },
+  {
+    "id": "current-ack-atlas",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "current",
+      "client": "atlas",
+      "checksum": "ccb60c891653ca9104a2a9976b60089fe3d7831c555798a76bb4ac0b9c640625"
+    }
+  },
+  {
+    "id": "current-offer-boreal",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "current",
+      "client": "boreal"
+    }
+  },
+  {
+    "id": "current-ack-boreal",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "current",
+      "client": "boreal",
+      "checksum": "ccb60c891653ca9104a2a9976b60089fe3d7831c555798a76bb4ac0b9c640625"
+    }
+  },
+  {
+    "id": "thin-offer",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "current",
+      "client": "cinder"
+    }
+  },
+  {
+    "id": "boreal-pin",
+    "op": "rollout.pin",
+    "args": {
+      "client": "boreal",
+      "key": "codec",
+      "rev": 2,
+      "expected_profile": 1
+    }
+  },
+  {
+    "id": "inflight-wave",
+    "op": "rollout.open",
+    "args": {
+      "wave": "inflight",
+      "cohort": "billing",
+      "targets": [
+        "stable"
+      ],
+      "capacity": 1
+    }
+  },
+  {
+    "id": "inflight-offer",
+    "op": "rollout.offer",
+    "args": {
+      "wave": "inflight",
+      "client": "atlas"
+    }
+  }
+]

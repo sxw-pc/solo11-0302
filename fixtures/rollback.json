@@ -1,0 +1,111 @@
+[
+  {
+    "id": "coherence",
+    "op": "rollback.mandate",
+    "args": {
+      "id": "coherence",
+      "cohort": "billing",
+      "contract": "cohort-coherence",
+      "principal": "release-desk",
+      "role": "release_controller",
+      "deadline": 20
+    }
+  },
+  {
+    "id": "contain",
+    "op": "rollback.mandate",
+    "args": {
+      "id": "contain",
+      "cohort": "billing",
+      "contract": "incident-containment",
+      "principal": "incident-desk",
+      "role": "incident_commander",
+      "deadline": 20
+    }
+  },
+  {
+    "id": "strict-plan",
+    "op": "rollback.plan",
+    "args": {
+      "plan": "strict",
+      "mandate": "coherence",
+      "target": "stable",
+      "now": 3
+    }
+  },
+  {
+    "id": "strict-apply",
+    "op": "rollback.apply",
+    "args": {
+      "plan": "strict",
+      "fence": "99f956dcee65ee97ac2d9447caac97c4c615b2f026e35e8e64a330998e5e2cf3",
+      "now": 4
+    }
+  },
+  {
+    "id": "split-plan",
+    "op": "rollback.plan",
+    "args": {
+      "plan": "split",
+      "mandate": "contain",
+      "target": "stable",
+      "now": 3
+    }
+  },
+  {
+    "id": "split-apply",
+    "op": "rollback.apply",
+    "args": {
+      "plan": "split",
+      "fence": "99f956dcee65ee97ac2d9447caac97c4c615b2f026e35e8e64a330998e5e2cf3",
+      "now": 4
+    }
+  },
+  {
+    "id": "inflight-old-ack",
+    "op": "rollout.ack",
+    "args": {
+      "wave": "inflight",
+      "client": "atlas",
+      "checksum": "37a891f96f91dec4df1f81449e09c7471983f6fca1a55a32feba0fe3917d4a80"
+    }
+  },
+  {
+    "id": "boreal-unpin",
+    "op": "rollout.pin",
+    "args": {
+      "client": "boreal",
+      "key": "codec",
+      "rev": null,
+      "expected_profile": 2
+    }
+  },
+  {
+    "id": "old-plan-retry",
+    "op": "rollback.apply",
+    "args": {
+      "plan": "strict",
+      "fence": "99f956dcee65ee97ac2d9447caac97c4c615b2f026e35e8e64a330998e5e2cf3",
+      "now": 5
+    }
+  },
+  {
+    "id": "complete-plan",
+    "op": "rollback.plan",
+    "args": {
+      "plan": "complete",
+      "mandate": "coherence",
+      "target": "stable",
+      "now": 5
+    }
+  },
+  {
+    "id": "complete-apply",
+    "op": "rollback.apply",
+    "args": {
+      "plan": "complete",
+      "fence": "7351804072d54262456b3534ed1e09181ca64314375332508040369b8cdf7579",
+      "now": 6
+    }
+  }
+]

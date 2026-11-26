@@ -1,0 +1,144 @@
+[
+  {
+    "id": "codec1",
+    "op": "catalog.register",
+    "args": {
+      "key": "codec",
+      "rev": 1,
+      "requires": {},
+      "features": [],
+      "payload": {
+        "schema": "codec-1"
+      }
+    }
+  },
+  {
+    "id": "codec2",
+    "op": "catalog.register",
+    "args": {
+      "key": "codec",
+      "rev": 2,
+      "requires": {},
+      "features": [
+        "codec-v2"
+      ],
+      "payload": {
+        "schema": "codec-2"
+      }
+    }
+  },
+  {
+    "id": "pricing1",
+    "op": "catalog.register",
+    "args": {
+      "key": "pricing",
+      "rev": 1,
+      "requires": {
+        "codec": [
+          1,
+          1
+        ]
+      },
+      "features": [],
+      "payload": {
+        "schema": "pricing-1"
+      }
+    }
+  },
+  {
+    "id": "pricing2",
+    "op": "catalog.register",
+    "args": {
+      "key": "pricing",
+      "rev": 2,
+      "requires": {
+        "codec": [
+          2,
+          2
+        ]
+      },
+      "features": [],
+      "payload": {
+        "schema": "pricing-2"
+      }
+    }
+  },
+  {
+    "id": "alerts1",
+    "op": "catalog.register",
+    "args": {
+      "key": "alerts",
+      "rev": 1,
+      "requires": {
+        "codec": [
+          1,
+          1
+        ]
+      },
+      "features": [],
+      "payload": {
+        "schema": "alerts-1"
+      }
+    }
+  },
+  {
+    "id": "stable",
+    "op": "catalog.seal",
+    "args": {
+      "name": "stable",
+      "roots": {
+        "pricing": [
+          1,
+          1
+        ]
+      }
+    }
+  },
+  {
+    "id": "current",
+    "op": "catalog.seal",
+    "args": {
+      "name": "current",
+      "roots": {
+        "pricing": [
+          2,
+          2
+        ]
+      }
+    }
+  },
+  {
+    "id": "mixed",
+    "op": "catalog.seal",
+    "args": {
+      "name": "mixed",
+      "roots": {
+        "pricing": [
+          1,
+          2
+        ],
+        "alerts": [
+          1,
+          1
+        ]
+      }
+    }
+  },
+  {
+    "id": "impossible",
+    "op": "catalog.seal",
+    "args": {
+      "name": "impossible",
+      "roots": {
+        "pricing": [
+          2,
+          2
+        ],
+        "alerts": [
+          1,
+          1
+        ]
+      }
+    }
+  }
+]
