@@ -8,6 +8,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS till_notes(id TEXT PRIMARY KEY, cents INTEGER NOT NULL, holder TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS till_packets(id TEXT PRIMARY KEY, contents TEXT NOT NULL);
 """
+CAPACITY = 2
 
 
 def load(db, args):
@@ -15,6 +16,8 @@ def load(db, args):
     serial, holder = token(args["serial"]), token(args["holder"])
     cents = integer(args["cents"], 1)
     require(not db.execute("SELECT 1 FROM till_notes WHERE id=?", (serial,)).fetchone(), "note already present")
+    held = db.execute("SELECT count(*) FROM till_notes WHERE holder=?", (holder,)).fetchone()[0]
+    require(held < CAPACITY, "compartment holds at most two notes")
     db.execute("INSERT INTO till_notes VALUES (?,?,?)", (serial, cents, holder))
     return {"serial": serial, "cents": cents, "holder": holder}
 
@@ -33,6 +36,8 @@ def transfer(db, args):
         note = one(db, "SELECT * FROM till_notes WHERE id=?", (serial,))
         require(note["holder"] == source, "note not held at source")
         notes.append({"serial": serial, "cents": note["cents"]})
+    held = db.execute("SELECT count(*) FROM till_notes WHERE holder=?", (destination,)).fetchone()[0]
+    require(held + len(serials) <= CAPACITY, "compartment holds at most two notes")
     result = {"packet": packet, "source": source, "destination": destination, "notes": notes,
               "cents": sum(note["cents"] for note in notes)}
     db.executemany("UPDATE till_notes SET holder=? WHERE id=?", [(destination, serial) for serial in serials])

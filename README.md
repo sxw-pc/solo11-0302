@@ -21,6 +21,11 @@ python -B -m unittest discover -s tests -v
 | `catalog` | `register` 封存键修订，`seal` 解依赖并封存快照，`retire` 撤销修订的新激活资格 | 修订、依赖边、快照 |
 | `rollout` | `enroll` 更新能力声明，`pin` 固定或解除一个在用键，`open` / `offer` / `ack` 执行发布，`cancel` / `close` 回收待确认席位 | 客户端、钉住记录、发布波、投递凭据 |
 | `rollback` | `mandate` 录入回滚章程，`plan` 计算风险及证据栅栏，`apply` 原子切换获批客户端 | 章程、计划、回滚回执 |
+| `refund` | `open` 按原报价受理一笔全额退货，`authorize` 登记原券（顾客签收）或等额（财务签批）授权，`post` 将钱柜已交割的包入账，`lookup` 按退货或订单查单 | 退货、路线授权、交还包 |
+
+## 退货台与钱柜
+
+收银库和钱柜库是两份独立 SQLite，不共用事务。一笔成交款（订单及其原始报价）至多对应一笔全额退货，应退额按原始报价封存，不随换价改变；`refund.open` 登记钱柜中的原交割包并封存原券序号。两条授权可在同一初态并存，首次真实交割后路线锁定，冲突时 `lookup` 报告已交、剩余与结案条件。物理交割先在钱柜库提交（`till.transfer` 按当前柜格校验），再在收银库入账；中断后续办时，协调逻辑按退款序号前缀认回钱柜已提交的包，从已发生的第一笔交割继续。每格至多两张序号唯一的纸券由 `till` 强制。
 
 在同一个新库依次运行 `run fixtures/catalog.json`、`run fixtures/rollout.json`、`run fixtures/rollback.json` 可逐段观察样例。给命令组执行 `inspect` 则返回其业务表。单项写操作接受 `--id` 和 `--input`，输入文件为 fixture 中对应命令的 `args` 对象。例如将 `{"key":"codec","rev":4,"payload":{"decoder":"scalar"},"requires":{},"features":[]}` 保存为 `revision.json` 后运行：
 

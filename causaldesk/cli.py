@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import sys
 
-from . import billing, catalog, rollback, rollout, till
+from . import billing, catalog, refund, rollback, rollout, till
 from .store import Desk, Rejected
 
-MODULES = (catalog, rollout, rollback, billing, till)
+MODULES = (catalog, rollout, rollback, billing, till, refund)
 
 
 def load(path):
