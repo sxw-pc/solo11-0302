@@ -17,8 +17,15 @@ CREATE TABLE IF NOT EXISTS waves(
 CREATE TABLE IF NOT EXISTS offers(
     wave TEXT NOT NULL REFERENCES waves(name), client TEXT NOT NULL REFERENCES clients(id),
     target TEXT NOT NULL REFERENCES snapshots(name), profile INTEGER NOT NULL, generation INTEGER NOT NULL,
-    status TEXT NOT NULL, PRIMARY KEY(wave,client));
+    status TEXT NOT NULL, admission TEXT, PRIMARY KEY(wave,client));
 """
+
+
+def clock(args, required):
+    # The logical clock is optional for ordinary waves; a retired target forces callers to supply it.
+    require(isinstance(args, dict) and set(args) in (set(required), set(required) | {"now"}),
+            "unexpected object fields")
+    return integer(args["now"]) if "now" in args else None
 
 
 def client(db, identity):
@@ -26,9 +33,8 @@ def client(db, identity):
 
 
 def conflict(db, member, manifest):
-    retired = catalog.invalid_revisions(db, manifest)
-    if retired:
-        return "retired revision: " + ",".join(retired)
+    # Retired-revision eligibility is decided separately through scoped readmission evidence,
+    # so both invoice and confirmation evaluate the same expiring license basis.
     missing = sorted(set(manifest["features"]) - set(json.loads(member["features"])))
     if missing:
         return "missing capabilities: " + ",".join(missing)
@@ -89,8 +95,8 @@ def open_wave(db, args):
 
 
 def offer(db, args):
-    keys(args, ("wave", "client"))
     name, identity = token(args["wave"]), token(args["client"])
+    now = clock(args, ("wave", "client"))
     wave = one(db, "SELECT * FROM waves WHERE name=?", (name,))
     member = client(db, identity)
     require(wave["status"] == "open" and wave["cohort"] == member["cohort"], "wave unavailable for cohort")
@@ -103,13 +109,19 @@ def offer(db, args):
         manifest = catalog.snapshot(db, target)
         if member["live"] == target:
             problems.append("already live: " + target)
-        elif reason := conflict(db, member, manifest):
+            continue
+        if reason := conflict(db, member, manifest):
             problems.append(reason)
-        else:
-            db.execute("INSERT INTO offers VALUES (?,?,?,?,?,'offered')",
-                       (name, identity, target, member["profile"], member["generation"]))
-            return {"wave": name, "client": identity, "target": target, "checksum": manifest["checksum"],
-                    "generation": member["generation"], "profile": member["profile"]}
+            continue
+        basis, reason = catalog.admission_decision(db, manifest, member["cohort"], now)
+        if reason:
+            problems.append(reason)
+            continue
+        db.execute("""INSERT INTO offers(wave,client,target,profile,generation,status,admission)
+                      VALUES (?,?,?,?,?, 'offered', ?)""",
+                   (name, identity, target, member["profile"], member["generation"], basis))
+        return {"wave": name, "client": identity, "target": target, "checksum": manifest["checksum"],
+                "generation": member["generation"], "profile": member["profile"], "admission": basis}
     require(False, "no compatible target; " + "; ".join(problems))
 
 
@@ -120,8 +132,8 @@ def move(db, member, target):
 
 
 def acknowledge(db, args):
-    keys(args, ("wave", "client", "checksum"))
     name, identity = token(args["wave"]), token(args["client"])
+    now = clock(args, ("wave", "client", "checksum"))
     member = client(db, identity)
     ticket = one(db, "SELECT * FROM offers WHERE wave=? AND client=?", (name, identity))
     require(ticket["status"] == "offered", "offer is not outstanding")
@@ -130,6 +142,11 @@ def acknowledge(db, args):
     require(args["checksum"] == manifest["checksum"], "snapshot receipt checksum mismatch")
     reason = conflict(db, member, manifest)
     require(reason is None, reason)
+    basis, reason = catalog.admission_decision(db, manifest, member["cohort"], now)
+    require(reason is None, reason)
+    # A ticket issued before readmission (or under different evidence) cannot be confirmed
+    # on the strength of a newer license: activation needs a fresh ticket on the live basis.
+    require(ticket["admission"] == basis, "offer admission fence stale")
     generation = move(db, member, ticket["target"])
     db.execute("UPDATE offers SET status='acknowledged' WHERE wave=? AND client=?", (name, identity))
     return {"activated": ticket["target"], "client": identity, "generation": generation}

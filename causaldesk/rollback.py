@@ -41,8 +41,10 @@ def evaluate(db, authorization, target):
             continue
         if reason := rollout.conflict(db, member, target_snapshot):
             current = catalog.snapshot(db, member["live"])
-            hold[member["id"]] = {"reason": reason, "current": member["live"],
-                                  "safe": not bool(rollout.conflict(db, member, current))}
+            # Rollback stays strict: a live snapshot carrying a retired revision is not a safe hold.
+            unsafe = bool(catalog.invalid_revisions(db, current)) or bool(
+                rollout.conflict(db, member, current))
+            hold[member["id"]] = {"reason": reason, "current": member["live"], "safe": not unsafe}
         else:
             move[member["id"]] = member["live"]
     if not move and not hold:

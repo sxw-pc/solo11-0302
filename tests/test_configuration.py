@@ -12,7 +12,7 @@ from causaldesk.store import Desk, Rejected
 DEMO = json.loads((Path(__file__).parents[1] / "causaldesk" / "demo.json").read_text(encoding="utf-8"))
 
 
-class ConfigurationTest(unittest.TestCase):
+class DeskTest(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -40,6 +40,7 @@ class ConfigurationTest(unittest.TestCase):
     def active(self):
         return {row["id"]: row["live"] for row in self.desk.inspect("rollout")["clients"]}
 
+class ConfigurationTest(DeskTest):
     def test_dependency_intersection_backtracks(self):
         output = self.through("impossible")
         self.assertEqual(output["mixed"]["result"]["versions"], {"alerts": 1, "pricing": 1, "codec": 1})
@@ -151,6 +152,217 @@ class ConfigurationTest(unittest.TestCase):
         self.desk = Desk(self.path, MODULES)
         self.assertEqual(self.desk.submit(command)["result"]["action"], "rollback_complete")
         self.assertEqual(set(self.active().values()), {"stable"})
+        self.assertTrue(self.desk.audit()["verified"])
+
+
+class ReadmissionTest(DeskTest):
+    def seed_codec_catalog(self):
+        for name, rev, requires, features in [
+            ("codec", 1, {}, []),
+            ("codec", 2, {}, ["codec-v2"]),
+            ("pricing", 1, {"codec": [1, 1]}, []),
+            ("pricing", 2, {"codec": [2, 2]}, []),
+            ("alerts", 1, {"codec": [1, 1]}, []),
+        ]:
+            self.action("catalog.register", key=name, rev=rev, requires=requires,
+                        payload={"schema": f"{name}-{rev}"}, features=features)
+        stable = self.action("catalog.seal", name="stable", roots={"pricing": [1, 1]})
+        mixed = self.action("catalog.seal", name="mixed",
+                            roots={"pricing": [1, 1], "alerts": [1, 1]})
+        modern = self.action("catalog.seal", name="modern", roots={"pricing": [2, 2]})
+        self.assertEqual(stable["versions"], {"codec": 1, "pricing": 1})
+        self.assertEqual(mixed["versions"], {"alerts": 1, "codec": 1, "pricing": 1})
+        self.assertEqual(modern["versions"], {"codec": 2, "pricing": 2})
+        return stable, mixed
+
+    def admit(self, identity, snapshot, cohort="billing", role="incident_commander",
+              principal="incident-desk", now=8, expiry=10, key="codec", rev=1):
+        return self.action("catalog.admit", id=identity, key=key, rev=rev, snapshot=snapshot,
+                           cohort=cohort, principal=principal, role=role, now=now, expiry=expiry)
+
+    def offer(self, wave, client, now=None):
+        args = dict(wave=wave, client=client)
+        if now is not None:
+            args["now"] = now
+        return self.action("rollout.offer", **args)
+
+    def ack(self, wave, client, checksum, now=None):
+        args = dict(wave=wave, client=client, checksum=checksum)
+        if now is not None:
+            args["now"] = now
+        return self.action("rollout.ack", **args)
+
+    def command(self, identity, op, **args):
+        return self.desk.submit(dict(id=identity, op=op, args=args))
+
+    def reject_contains(self, fragment, op, **args):
+        self.step += 1
+        result = self.desk.submit(dict(id=f"local-{self.step}", op=op, args=args))
+        self.assertEqual(result["status"], "rejected", result)
+        self.assertIn(fragment, result["reason"])
+
+    def test_evidence_scoped_readmission_then_expiry_and_replay(self):
+        stable, mixed = self.seed_codec_catalog()
+        stable_checksum, mixed_checksum = stable["checksum"], mixed["checksum"]
+        for client in ("atlas", "boreal"):
+            self.action("rollout.enroll", client=client, cohort="billing", features=[], expected_profile=0)
+        self.action("rollout.enroll", client="nomad", cohort="support", features=[], expected_profile=0)
+
+        # Keep both sealed summaries: they must never change through retirement or admission.
+        self.action("rollout.open", wave="pre-wave", cohort="billing", targets=["stable"], capacity=3)
+        old_ticket = self.offer("pre-wave", "atlas")
+        self.assertEqual(old_ticket["admission"], None)
+
+        retire = self.action("catalog.retire", key="codec", rev=1)
+        self.assertEqual(retire["affected_snapshots"], ["mixed", "stable"])
+        catalog_state = self.desk.inspect("catalog")
+        self.assertEqual(next(row for row in catalog_state["snapshots"] if row["name"] == "stable")["checksum"],
+                         stable_checksum)
+        self.assertEqual(next(row for row in catalog_state["snapshots"] if row["name"] == "mixed")["checksum"],
+                         mixed_checksum)
+
+        # Without a logical tick, retirement still hard-blocks invoice and confirmation.
+        self.reject_contains("retired revision: codec", "rollout.offer", wave="pre-wave", client="boreal")
+        self.action("rollout.ack", "retired revision: codec", wave="pre-wave", client="atlas",
+                    checksum=stable_checksum)
+
+        # Authority and evidence binding checks before any license exists.
+        self.action("catalog.admit", "signer role lacks readmission authority",
+                    id="wrong-role", key="codec", rev=1, snapshot="stable", cohort="billing",
+                    principal="release-desk", role="release_controller", now=8, expiry=10)
+        self.action("catalog.admit", "snapshot does not contain the retired revision",
+                    id="wrong-manifest", key="codec", rev=1, snapshot="modern", cohort="billing",
+                    principal="incident-desk", role="incident_commander", now=8, expiry=10)
+        self.action("catalog.admit", "cohort has no served clients for incident evidence",
+                    id="empty-cohort", key="codec", rev=1, snapshot="stable", cohort="ghost",
+                    principal="incident-desk", role="incident_commander", now=8, expiry=10)
+        self.action("catalog.admit", "incident license requires an expiry tick",
+                    id="no-expiry", key="codec", rev=1, snapshot="stable", cohort="billing",
+                    principal="incident-desk", role="incident_commander", now=8, expiry=None)
+
+        # Incident review confirms only stable-in-billing at tick 8, expiring at tick 10.
+        license_row = self.admit("stable-billing-8", "stable")
+        self.assertEqual(license_row["scope"], "incident")
+        self.assertEqual(license_row["expiry"], 10)
+        self.assertEqual(license_row["checksum"], stable_checksum)
+        self.action("catalog.admit", "admission already recorded",
+                    id="stable-billing-8", key="codec", rev=1, snapshot="stable", cohort="billing",
+                    principal="incident-desk", role="incident_commander", now=8, expiry=10)
+
+        # An expiring license is inert without the submitted logical tick at either decision point.
+        self.reject_contains("readmission decision requires a logical tick",
+                             "rollout.offer", wave="pre-wave", client="boreal")
+        self.action("rollout.ack", "readmission decision requires a logical tick",
+                    wave="pre-wave", client="atlas", checksum=stable_checksum)
+
+        # Same retired codec, but the mixed combination has no evidence of its own.
+        self.action("rollout.open", wave="mixed-wave", cohort="billing", targets=["mixed"], capacity=2)
+        self.reject_contains("retired revision: codec", "rollout.offer", wave="mixed-wave", client="atlas", now=8)
+
+        # A support-cohort wave cannot ride on the billing-scoped license.
+        self.action("rollout.open", wave="support-wave", cohort="support", targets=["stable"], capacity=2)
+        self.reject_contains("retired revision: codec", "rollout.offer", wave="support-wave", client="nomad", now=8)
+
+        # Billing can re-invoice stable with fresh tickets; the pre-retirement ticket stays dead.
+        self.action("rollout.open", wave="re-wave", cohort="billing", targets=["stable"], capacity=3)
+        ticket_a = self.offer("re-wave", "atlas", now=8)
+        ticket_b = self.offer("re-wave", "boreal", now=9)
+        self.assertIsNotNone(ticket_a["admission"])
+        self.assertEqual(ticket_a["admission"], ticket_b["admission"])
+        # The pre-retirement ticket stays dead even after evidence is on file.
+        self.action("rollout.ack", "offer admission fence stale", wave="pre-wave", client="atlas",
+                    checksum=stable_checksum, now=8)
+
+        # First client confirms under the still-valid temporary admission at tick 9.
+        ack_one = self.ack("re-wave", "atlas", stable_checksum, now=9)
+        self.assertEqual(ack_one["generation"], 1)
+        ack_receipt = dict(id=f"local-{self.step}", op="rollout.ack",
+                           args=dict(wave="re-wave", client="atlas",
+                                     checksum=stable_checksum, now=9))
+
+        # At tick 10 the incident license has expired: the second fresh ticket must be refused.
+        self.assertEqual(self.command("local-expired", "rollout.ack", wave="re-wave", client="boreal",
+                                      checksum=stable_checksum, now=10),
+                         dict(status="rejected", reason="readmission evidence expired: codec"))
+        # A new invoice at tick 10 is refused under the same expired license.
+        self.action("rollout.open", wave="late-wave", cohort="billing", targets=["stable"], capacity=2)
+        self.reject_contains("readmission evidence expired: codec", "rollout.offer",
+                             wave="late-wave", client="boreal", now=10)
+
+        # Replaying the already-accepted receipt by its original id returns the same generation,
+        # even though the license is now expired.
+        replay = self.desk.submit(ack_receipt)
+        self.assertEqual(replay["status"], "accepted")
+        self.assertEqual(replay["result"]["generation"], 1)
+        self.assertEqual(self.desk.submit(ack_receipt), replay)
+
+        # Reopen the database: decisions, original summaries and generation all survive.
+        self.desk = Desk(self.path, MODULES)
+        self.assertEqual(self.active(), {"atlas": "stable", "boreal": None, "nomad": None})
+        offers = {row["client"]: row for row in self.desk.inspect("rollout")["offers"]}
+        self.assertEqual(offers["atlas"]["status"], "acknowledged")
+        self.assertEqual(offers["boreal"]["status"], "offered")
+        # The unacknowledged ticket carries the basis it was issued on; expiry is enforced at ack.
+        self.assertIsNotNone(offers["boreal"]["admission"])
+        self.assertEqual(offers["atlas"]["admission"], offers["boreal"]["admission"])
+        summaries = {row["name"]: row["checksum"] for row in self.desk.inspect("catalog")["snapshots"]}
+        self.assertEqual(summaries["stable"], stable_checksum)
+        self.assertEqual(summaries["mixed"], mixed_checksum)
+        self.assertTrue(self.desk.audit()["verified"])
+
+        # Catalog review later approves stable for multi-group permanent reuse.
+        permanent = self.action("catalog.admit", id="stable-catalog", key="codec", rev=1,
+                                snapshot="stable", cohort="support", principal="catalog-board",
+                                role="catalog_reviewer", now=11, expiry=None)
+        self.assertIsNone(permanent["expiry"])
+        self.assertEqual(permanent["principal"], "catalog-board")
+        # Permanent approval needs no clock tick on either decision; the same stable bytes
+        # draw a fresh ticket in the other group and confirm at any later logical moment.
+        new_ticket = self.offer("support-wave", "nomad")
+        self.assertIsNotNone(new_ticket["admission"])
+        self.ack("support-wave", "nomad", stable_checksum, now=100)
+        self.assertEqual(self.active()["nomad"], "stable")
+        # The billing-scoped incident evidence never gained cross-cohort power.
+        self.assertEqual(self.desk.inspect("catalog")["admissions"][0]["cohort"], "billing")
+        self.assertTrue(self.desk.audit()["verified"])
+
+    def test_readmission_cannot_cover_unproven_revision_or_combination(self):
+        self.seed_codec_catalog()
+        self.action("rollout.enroll", client="atlas", cohort="billing", features=[], expected_profile=0)
+        self.action("rollout.enroll", client="cinder", cohort="ops", features=[], expected_profile=0)
+        # The second combination must be sealed while codec is still resolvable; retirement hides revisions.
+        self.action("catalog.register", key="logger", rev=1, payload={"schema": "logger-1"},
+                    requires={"codec": [1, 1]}, features=[])
+        self.action("catalog.seal", name="logged", roots={"logger": [1, 1]})
+        self.action("catalog.retire", key="codec", rev=1)
+        self.action("catalog.retire", key="logger", rev=1)
+
+        # Evidence only for codec@1 inside the stable combination.
+        self.admit("stable-only", "stable")
+        self.action("rollout.open", wave="mixed-wave", cohort="billing", targets=["mixed"], capacity=2)
+        self.reject_contains("retired revision: codec", "rollout.offer",
+                             wave="mixed-wave", client="atlas", now=9)
+
+        # logger@1 earns evidence inside "logged", but the codec@1 in that same manifest has none:
+        # the second retired revision cannot ride on the evidence of the first.
+        self.action("catalog.admit", id="logger-evidence", key="logger", rev=1, snapshot="logged",
+                    cohort="ops", principal="incident-desk", role="incident_commander", now=8, expiry=10)
+        self.action("rollout.open", wave="logged-wave", cohort="ops", targets=["logged"], capacity=2)
+        self.reject_contains("retired revision: codec", "rollout.offer",
+                             wave="logged-wave", client="cinder", now=9)
+
+        # Admission binds to content: a new revision at the same identity cannot reuse the license.
+        self.action("catalog.register", key="codec", rev=3, payload={"schema": "codec-3-rebuilt"},
+                    requires={}, features=[])
+        self.action("catalog.admit", "revision is not retired; no readmission needed",
+                    id="fresh-rev", key="codec", rev=3, snapshot="stable", cohort="billing",
+                    principal="incident-desk", role="incident_commander", now=9, expiry=10)
+
+        admissions = self.desk.inspect("catalog")["admissions"]
+        self.assertEqual({row["id"] for row in admissions}, {"stable-only", "logger-evidence"})
+        for row in admissions:
+            self.assertEqual(len(row["fingerprint"]), 64)
+            self.assertEqual(row["principal"], "incident-desk")
         self.assertTrue(self.desk.audit()["verified"])
 
 
