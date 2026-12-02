@@ -34,8 +34,10 @@ def integer(value, minimum=0):
     return value
 
 
-def keys(value, expected):
-    require(isinstance(value, dict) and set(value) == set(expected), "unexpected object fields")
+def keys(value, expected, optional=()):
+    allowed = set(expected) | set(optional)
+    require(isinstance(value, dict) and set(value) <= allowed and set(expected) <= set(value),
+            "unexpected object fields")
     return value
 
 
